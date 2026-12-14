@@ -30,19 +30,18 @@ const CONFIRM_CANCELLATION = /^\s*(cancel my subscription|confirm cancellation)\
 // The item-level Edit buttons of the Subscriptions tab, in page order. Reading an
 // item and clicking its Edit button both go through this one list, so the item
 // checked against the exclude keywords is always the item that gets cancelled.
+// Matched by label, not by Amazon's layout classes, which change between redesigns.
 function editButtons(page) {
-  return page
-    .locator('span.a-button-small.sns-full-width:has(span.a-button-text:text-is("Edit"))')
-    .filter({ visible: true });
+  return page.locator('.a-button:has(.a-button-text:text-is("Edit"))').filter({ visible: true });
 }
 
 // Runs in the page: from an Edit button, walks up to the smallest container that
 // holds exactly one Edit button and returns its text on one line.
 function cardText(button) {
   const isEdit = (el) =>
-    el.querySelector("span.a-button-text")?.textContent.trim() === "Edit" && el.offsetParent !== null;
+    el.querySelector(".a-button-text")?.textContent.trim() === "Edit" && el.offsetParent !== null;
   for (let node = button.parentElement; node; node = node.parentElement) {
-    const edits = [...node.querySelectorAll("span.a-button-small.sns-full-width")].filter(isEdit);
+    const edits = [...node.querySelectorAll(".a-button")].filter(isEdit);
     if (edits.length > 1) return "";
     if (edits.length === 1 && node.offsetHeight > 100) {
       return node.innerText.replace(/\s+/g, " ").trim();
@@ -80,23 +79,10 @@ async function openSubscriptions(page) {
   await page.waitForTimeout(2_000);
 }
 
-async function logClickableText(page) {
-  const texts = await page.evaluate(() =>
-    [...document.querySelectorAll('a, button, span.a-button, input[type="submit"], [role="button"]')]
-      .filter((el) => el.offsetParent !== null)
-      .map((el) => (el.innerText || el.value || "").trim())
-      .filter((text) => text.length > 0 && text.length < 100)
-  );
-  console.log("  Visible clickable text on this page:");
-  for (const text of new Set(texts)) {
-    console.log(`    "${text}"`);
-  }
-}
-
-// When no Edit button is found: show where the "Subscriptions" and "Edit" labels
-// are on the page, so a changed tab or button selector can be spotted.
-async function logEmptyPage(page) {
-  const found = await page.evaluate(() => {
+// When a step finds nothing: show where text matching each pattern sits in the
+// page (element and parents, with classes), so a changed selector can be spotted.
+async function logLabels(page, entries) {
+  const found = await page.evaluate((sources) => {
     const describe = (el) => {
       const chain = [];
       for (let node = el; node && node !== document.body && chain.length < 4; node = node.parentElement) {
@@ -105,27 +91,23 @@ async function logEmptyPage(page) {
       }
       return `${chain.join(" < ")}${el.offsetParent === null ? " (hidden)" : ""}`;
     };
-    const labelled = (pattern) => {
+    return sources.map((source) => {
+      const pattern = new RegExp(source, "i");
       const hits = [];
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       while (walker.nextNode() && hits.length < 15) {
         const text = walker.currentNode.nodeValue.trim();
-        if (text.length < 40 && pattern.test(text)) hits.push(`"${text}"  ${describe(walker.currentNode.parentElement)}`);
+        if (text.length < 60 && pattern.test(text)) hits.push(`"${text}"  ${describe(walker.currentNode.parentElement)}`);
       }
       return hits;
-    };
-    return {
-      title: document.title,
-      tabs: labelled(/^subscriptions?\b/i),
-      edits: labelled(/^edit$/i)
-    };
-  });
+    });
+  }, entries.map(([, pattern]) => pattern.source));
 
-  console.log(`No subscriptions found.\n  URL: ${page.url()}\n  Title: ${found.title}`);
-  for (const [name, hits] of [["Subscriptions", found.tabs], ["Edit", found.edits]]) {
-    console.log(`  "${name}" labels: ${hits.length ? "" : "none"}`);
-    for (const hit of hits) console.log(`    ${hit}`);
-  }
+  console.log(`  URL: ${page.url()}\n  Title: ${await page.title()}`);
+  entries.forEach(([name], index) => {
+    console.log(`  "${name}" labels: ${found[index].length ? "" : "none"}`);
+    for (const hit of found[index]) console.log(`    ${hit}`);
+  });
 }
 
 // A button or link whose whole label matches. Partial matches are never used:
@@ -134,7 +116,7 @@ async function findAction(page, label, name) {
   const target = page
     .getByRole("button", { name: label })
     .or(page.getByRole("link", { name: label }))
-    .or(page.locator("span.a-button").filter({ hasText: label }))
+    .or(page.locator(".a-button").filter({ hasText: label }))
     .filter({ visible: true })
     .first();
   try {
@@ -142,7 +124,7 @@ async function findAction(page, label, name) {
     return target;
   } catch {
     console.log(`  Could not find "${name}"`);
-    await logClickableText(page);
+    await logLabels(page, [["Cancel", /cancel/]]);
     return null;
   }
 }
@@ -214,7 +196,8 @@ async function main() {
   let done = 0;
   let skipped = 0;
   if (items.length === 0) {
-    await logEmptyPage(page);
+    console.log("No subscriptions found.");
+    await logLabels(page, [["Subscriptions", /^subscriptions?\b/], ["Edit", /^edit$/]]);
   }
 
   while (cursor < items.length && done < MAX_CANCELLATIONS) {
