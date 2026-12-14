@@ -93,6 +93,41 @@ async function logClickableText(page) {
   }
 }
 
+// When no Edit button is found: show where the "Subscriptions" and "Edit" labels
+// are on the page, so a changed tab or button selector can be spotted.
+async function logEmptyPage(page) {
+  const found = await page.evaluate(() => {
+    const describe = (el) => {
+      const chain = [];
+      for (let node = el; node && node !== document.body && chain.length < 4; node = node.parentElement) {
+        const classes = typeof node.className === "string" ? node.className.trim().split(/\s+/).filter(Boolean) : [];
+        chain.push(node.tagName.toLowerCase() + classes.slice(0, 4).map((c) => `.${c}`).join(""));
+      }
+      return `${chain.join(" < ")}${el.offsetParent === null ? " (hidden)" : ""}`;
+    };
+    const labelled = (pattern) => {
+      const hits = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode() && hits.length < 15) {
+        const text = walker.currentNode.nodeValue.trim();
+        if (text.length < 40 && pattern.test(text)) hits.push(`"${text}"  ${describe(walker.currentNode.parentElement)}`);
+      }
+      return hits;
+    };
+    return {
+      title: document.title,
+      tabs: labelled(/^subscriptions?\b/i),
+      edits: labelled(/^edit$/i)
+    };
+  });
+
+  console.log(`No subscriptions found.\n  URL: ${page.url()}\n  Title: ${found.title}`);
+  for (const [name, hits] of [["Subscriptions", found.tabs], ["Edit", found.edits]]) {
+    console.log(`  "${name}" labels: ${hits.length ? "" : "none"}`);
+    for (const hit of hits) console.log(`    ${hit}`);
+  }
+}
+
 // A button or link whose whole label matches. Partial matches are never used:
 // "Don't cancel" must not count as "Cancel".
 async function findAction(page, label, name) {
@@ -179,7 +214,7 @@ async function main() {
   let done = 0;
   let skipped = 0;
   if (items.length === 0) {
-    console.log("No subscriptions found.");
+    await logEmptyPage(page);
   }
 
   while (cursor < items.length && done < MAX_CANCELLATIONS) {
