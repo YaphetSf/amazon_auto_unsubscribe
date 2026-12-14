@@ -4,14 +4,11 @@ This project uses Playwright to automate the Amazon Subscribe & Save cancellatio
 
 ## How it works
 
-1. Open a real browser window.
-2. Reuse a saved Amazon login session.
-3. Visit the Subscribe & Save management page.
-4. Switch to the `Subscriptions` tab.
-5. Click the first visible item-level `Edit` button.
-6. In the details modal, click `Cancel subscription`.
-7. Click `Cancel my subscription`.
-8. Return to the `Subscriptions` tab and repeat on the new first item.
+1. Open a real browser window with your saved Amazon session.
+2. Open the Subscribe & Save page and switch to the `Subscriptions` tab.
+3. Go down the list. Skip any item whose text contains an exclude keyword.
+4. For each other item: `Edit` → `Cancel subscription` → `Cancel my subscription`.
+5. Reload and check the item is gone before moving on.
 
 ## Setup
 
@@ -41,7 +38,7 @@ cp config.example.json config.json
 |---|---|
 | `baseUrl` | Your Amazon domain (e.g. `amazon.co.uk`, `amazon.com`, `amazon.de`) |
 | `subscribeAndSaveUrl` | The full URL of your Subscribe & Save management page |
-| `excludeKeywords` | Products matching any keyword (case-insensitive) will be skipped |
+| `excludeKeywords` | Items whose text contains any keyword (case-insensitive) are skipped |
 | `maxCancellations` | Maximum number of subscriptions to cancel per run |
 
 Environment variables (`AMAZON_BASE_URL`, `AMAZON_SUBSCRIBE_SAVE_URL`, `AMAZON_EXCLUDE_KEYWORDS`, `AMAZON_MAX_CANCELLATIONS`) will override config.json values if set.
@@ -59,16 +56,15 @@ A browser window will open at your configured Amazon domain. Log in manually (in
 ## Usage
 
 ```bash
-npm test              # Dry-run — preview what would be cancelled
+npm test              # Dry-run: goes through every item, cancels nothing
 npm run cancel_all    # Actually cancel subscriptions
 npm run inspect       # Open the page without clicking anything
 ```
 
-## Important note
+Run `npm test` first and check which items it would cancel and which it skips.
 
-Amazon changes its HTML and button labels often. The selectors in `scripts/cancel-subscribe-save.js` are starter selectors, not guaranteed final ones. The usual workflow is:
+The run stops instead of guessing when:
 
-1. Run `npm test`
-2. See which buttons are highlighted or skipped
-3. Inspect the page and update selectors
-4. Run `npm run cancel_all` only after dry-run looks correct
+- an item's text can't be read, so the exclude keywords can't be checked
+- a `Cancel subscription` or `Cancel my subscription` button isn't found; it prints the page's clickable labels so the selectors can be updated
+- an item is still listed after cancelling
